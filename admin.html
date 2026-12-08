@@ -1757,7 +1757,8 @@
         async function extrairTextoPdf(file) {
             if (file.size > 20 * 1024 * 1024) throw new Error('O PDF ultrapassa o limite de 20 MB.');
             const pdfjs = await carregarPdfJs();
-            const documento = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+            const tarefaPdf = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+            const documento = await tarefaPdf.promise;
             try {
                 if (documento.numPages > 20) throw new Error('O PDF tem mais de 20 páginas. Envie o comprovante da manutenção.');
                 const paginas = [];
@@ -1769,7 +1770,7 @@
                 }
                 return paginas.join('\n');
             } finally {
-                await documento.destroy();
+                await tarefaPdf.destroy();
             }
         }
 
