@@ -415,7 +415,13 @@
                     <div class="bg-slate-900 p-6 rounded-xl border border-slate-800 space-y-4">
                         <h4 class="text-lg font-bold text-white flex items-center gap-2"><i class="fa-solid fa-receipt text-orange-500"></i> Registar Custo / Manutenção</h4>
                         <form id="form-manut" onsubmit="handleManutSubmit(event)" class="space-y-4">
-                            <div class="grid grid-cols-2 gap-3">
+                            <div class="rounded-lg border border-slate-700 bg-slate-950/70 p-4 space-y-2">
+                                <label for="manut-pdf" class="block text-xs font-semibold uppercase text-slate-300">Preencher pelo PDF da manutenção</label>
+                                <input type="file" id="manut-pdf" accept="application/pdf,.pdf" onchange="importarManutencaoPdf(event)" class="block w-full text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-orange-600 file:px-3 file:py-2 file:font-semibold file:text-white hover:file:bg-orange-500">
+                                <p class="text-xs text-slate-500">O sistema tenta identificar os dados do documento. Confira os campos antes de salvar; o arquivo é lido no navegador.</p>
+                                <p id="manut-pdf-status" class="text-sm text-slate-300" aria-live="polite"></p>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                                 <div>
                                     <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Veículo</label>
                                     <select id="manut-placa-select" required class="w-full p-2.5 bg-slate-950 border border-slate-800 text-white rounded-lg focus:ring-2 focus:ring-orange-500">
@@ -431,6 +437,10 @@
                                         <option value="Freios / Suspensão">Freios / Suspensão</option>
                                         <option value="Outros">Outros</option>
                                     </select>
+                                </div>
+                                <div>
+                                    <label for="manut-data-servico" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Data do serviço / abastecimento</label>
+                                    <input type="date" id="manut-data-servico" required min="2000-01-01" max="2100-12-31" class="w-full p-2.5 bg-slate-950 border border-slate-800 text-white rounded-lg focus:ring-2 focus:ring-orange-500">
                                 </div>
                             </div>
                             <div>
@@ -1712,12 +1722,184 @@
             }
         }
 
+        function dataLocalHojeIso() {
+            const hoje = new Date();
+            return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+        }
+
+        function definirDataServicoPadrao() {
+            const input = document.getElementById('manut-data-servico');
+            if (input && !input.value) input.value = dataLocalHojeIso();
+        }
+
+        let manutPdfJsPromise = null;
+
+        async function carregarPdfJs() {
+            if (!manutPdfJsPromise) {
+                manutPdfJsPromise = import('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.min.mjs').then(pdfjs => {
+                    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.worker.min.mjs';
+                    return pdfjs;
+                });
+            }
+            return manutPdfJsPromise;
+        }
+
+        function normalizarTextoPdf(texto) {
+            return String(texto || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/\u00a0/g, ' ')
+                .replace(/[ \t]+/g, ' ')
+                .replace(/ *\n */g, '\n')
+                .trim();
+        }
+
+        async function extrairTextoPdf(file) {
+            if (file.size > 20 * 1024 * 1024) throw new Error('O PDF ultrapassa o limite de 20 MB.');
+            const pdfjs = await carregarPdfJs();
+            const documento = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+            try {
+                if (documento.numPages > 20) throw new Error('O PDF tem mais de 20 páginas. Envie o comprovante da manutenção.');
+                const paginas = [];
+                for (let numero = 1; numero <= documento.numPages; numero++) {
+                    const pagina = await documento.getPage(numero);
+                    const conteudo = await pagina.getTextContent();
+                    paginas.push(conteudo.items.map(item => `${item.str}${item.hasEOL ? '\n' : ' '}`).join(''));
+                    pagina.cleanup();
+                }
+                return paginas.join('\n');
+            } finally {
+                await documento.destroy();
+            }
+        }
+
+        function dataPdfParaInput(valor) {
+            const iso = String(valor || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+            const brasileira = String(valor || '').match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+            let ano, mes, dia;
+            if (iso) [, ano, mes, dia] = iso;
+            else if (brasileira) {
+                [, dia, mes, ano] = brasileira;
+                if (ano.length === 2) ano = `20${ano}`;
+            } else return '';
+            const data = new Date(Number(ano), Number(mes) - 1, Number(dia), 12, 0, 0);
+            if (data.getFullYear() !== Number(ano) || data.getMonth() !== Number(mes) - 1 || data.getDate() !== Number(dia)) return '';
+            return `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+        }
+
+        function extrairDataServicoPdf(texto) {
+            const normalizado = normalizarTextoPdf(texto);
+            const formatoData = '(\\d{1,2}[./-]\\d{1,2}[./-]\\d{2,4}|\\d{4}-\\d{1,2}-\\d{1,2})';
+            const dataServico = normalizado.match(new RegExp(`(?:data(?:\\s+e\\s+hora)?\\s+(?:(?:do|da|de)\\s+)?(?:servico|prestacao(?:\\s+(?:do|de)\\s+servico)?|atendimento|execucao|realizacao)|realizado\\s+em)\\s*[:\\-]?\\s*${formatoData}`, 'i'));
+            if (dataServico) return dataPdfParaInput(dataServico[1]);
+
+            const datas = [...normalizado.matchAll(new RegExp(formatoData, 'g'))]
+                .filter(match => !/(emissao|vencimento|competencia|nota fiscal)\s*[:\-]?\s*$/i.test(normalizado.slice(Math.max(0, match.index - 32), match.index)))
+                .map(match => dataPdfParaInput(match[0]))
+                .filter(Boolean);
+            const unicas = [...new Set(datas)];
+            return unicas.length === 1 ? unicas[0] : '';
+        }
+
+        function obterValorRotuladoPdf(linhas, rotulo) {
+            const indice = linhas.findIndex(linha => rotulo.test(normalizarTextoPdf(linha)));
+            if (indice < 0) return '';
+            const original = linhas[indice];
+            const separador = original.indexOf(':');
+            let valor = separador >= 0
+                ? original.slice(separador + 1).trim()
+                : normalizarTextoPdf(original).replace(rotulo, '').replace(/^[\s:–-]+/, '').trim();
+            if (!valor && linhas[indice + 1]) valor = linhas[indice + 1].trim();
+            return valor.split(/(?:valor total|valor liquido|dados do tomador|observacao|tributos)/i)[0].trim().slice(0, 240);
+        }
+
+        function converterNumeroPdf(valor) {
+            let numero = String(valor || '').replace(/[^\d,.-]/g, '');
+            if (numero.includes(',')) numero = numero.replace(/\./g, '').replace(',', '.');
+            else if ((numero.match(/\./g) || []).length > 1) numero = numero.replace(/\./g, '');
+            const resultado = Number(numero);
+            return Number.isFinite(resultado) ? resultado : '';
+        }
+
+        function interpretarManutencaoPdf(texto, nomeArquivo) {
+            const textoCompleto = `${texto}\n${nomeArquivo || ''}`;
+            const normalizado = normalizarTextoPdf(textoCompleto);
+            const linhas = String(textoCompleto).split(/\r?\n/).map(linha => linha.trim()).filter(Boolean);
+            const placasNoArquivo = [...new Set((normalizado.toUpperCase().match(/\b[A-Z]{3}[ -]?\d[A-Z0-9][ -]?\d{2}\b/g) || []).map(placa => placa.replace(/[^A-Z0-9]/g, '')))];
+            const placasDaFrota = new Set(vehicles.map(veiculo => String(veiculo.placa || '').replace(/[^A-Z0-9]/gi, '').toUpperCase()));
+            const placasEncontradas = placasNoArquivo.filter(placa => placasDaFrota.has(placa));
+            const placa = placasEncontradas.length === 1 ? placasEncontradas[0] : '';
+
+            const descricao = obterValorRotuladoPdf(linhas, /(?:descricao(?:\s+(?:do|dos|de)\s+)?(?:servicos?|item)?|discriminacao(?:\s+(?:dos|de)\s+)?servicos?|servicos\s+prestados|item\s+de\s+servico)/i);
+            const oficina = obterValorRotuladoPdf(linhas, /(?:prestador(?:\s+de\s+servicos)?|razao\s+social|fornecedor|oficina|emitente)/i);
+            const kmMatch = normalizado.match(/(?:\bkm\b|quilometragem|odometro)\s*(?:atual|entrada|saida|do veiculo)?\s*[:\-]?\s*([\d.]{4,8})\s*(?:km)?/i);
+            const valorMatch = normalizado.match(/(?:valor\s+(?:total(?:\s+(?:da nota|do servico|dos servicos|a pagar))?|a pagar)|total\s+(?:a pagar|geral|da nota|do documento))[\s\S]{0,35}?(?:r\$\s*)?([\d.]+,\d{2}|\d+(?:,\d{2})?|\d+\.\d{2})/i)
+                || normalizado.match(/r\$\s*([\d.]+,\d{2})/i);
+
+            let tipo = 'Outros';
+            if (/abastecimento|gasolina|etanol|diesel|combustivel/i.test(normalizado)) tipo = 'Abastecimento';
+            else if (/freio|suspensao|pastilha|amortecedor/i.test(normalizado)) tipo = 'Freios / Suspensão';
+            else if (/revisao|troca de oleo|oleo do motor|filtro|alinhamento|balanceamento/i.test(normalizado)) tipo = 'Manutenção Preventiva';
+            else if (descricao) tipo = 'Manutenção Corretiva';
+
+            return {
+                placa,
+                dataServico: extrairDataServicoPdf(texto),
+                tipo,
+                descricao,
+                km: kmMatch ? Number(kmMatch[1].replace(/\./g, '')) : '',
+                valor: valorMatch ? converterNumeroPdf(valorMatch[1]) : '',
+                oficina
+            };
+        }
+
+        async function importarManutencaoPdf(event) {
+            const file = event.target.files && event.target.files[0];
+            const status = document.getElementById('manut-pdf-status');
+            if (!file) return;
+            document.getElementById('manut-placa-select').value = '';
+            ['manut-data-servico', 'manut-desc', 'manut-km', 'manut-valor', 'manut-oficina'].forEach(id => { document.getElementById(id).value = ''; });
+            document.getElementById('manut-tipo').value = 'Outros';
+            status.className = 'text-sm text-slate-300';
+            status.innerText = 'Lendo o PDF e procurando os dados da manutenção...';
+            try {
+                if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') throw new Error('Selecione um arquivo PDF.');
+                const texto = await extrairTextoPdf(file);
+                if (!normalizarTextoPdf(texto)) throw new Error('Não encontrei texto legível. Se o PDF for uma imagem digitalizada, preencha os dados manualmente.');
+                const dados = interpretarManutencaoPdf(texto, file.name);
+                const campos = {
+                    'manut-data-servico': dados.dataServico,
+                    'manut-desc': dados.descricao,
+                    'manut-km': dados.km,
+                    'manut-valor': dados.valor,
+                    'manut-oficina': dados.oficina
+                };
+                Object.entries(campos).forEach(([id, valor]) => { document.getElementById(id).value = valor; });
+                document.getElementById('manut-tipo').value = dados.tipo;
+                const placaSelect = document.getElementById('manut-placa-select');
+                placaSelect.value = '';
+                if (dados.placa && [...placaSelect.options].some(opcao => opcao.value === dados.placa)) placaSelect.value = dados.placa;
+
+                const reconhecidos = [dados.placa && `placa ${dados.placa}`, dados.dataServico && `data ${dataPdfParaInput(dados.dataServico).split('-').reverse().join('/')}`, dados.descricao && 'descrição', dados.km && 'quilometragem', dados.valor !== '' && 'valor', dados.oficina && 'oficina'].filter(Boolean);
+                const ausentes = ['placa', 'data do serviço', 'descrição', 'quilometragem', 'valor'].filter((_, indice) => [dados.placa, dados.dataServico, dados.descricao, dados.km, dados.valor][indice] === '' || [dados.placa, dados.dataServico, dados.descricao, dados.km, dados.valor][indice] === undefined);
+                status.innerText = reconhecidos.length
+                    ? `PDF lido. Identifiquei ${reconhecidos.join(', ')}. Confira os campos${ausentes.length ? `; faltam ${ausentes.join(', ')}` : ''} e salve o registro.`
+                    : 'Li o PDF, mas não identifiquei campos para preencher. Confira e complete o formulário manualmente.';
+            } catch (err) {
+                status.className = 'text-sm text-rose-300';
+                status.innerText = err.message || 'Não foi possível ler este PDF.';
+            } finally {
+                event.target.value = '';
+            }
+        }
+
         async function handleManutSubmit(e) {
             e.preventDefault();
             const payload = {
                 action: "registrarManutencao",
                 placa: document.getElementById('manut-placa-select').value,
                 tipo: document.getElementById('manut-tipo').value,
+                dataServico: document.getElementById('manut-data-servico').value,
                 descricao: document.getElementById('manut-desc').value,
                 km: document.getElementById('manut-km').value,
                 valor: document.getElementById('manut-valor').value,
@@ -1728,6 +1910,7 @@
                 await apiRequest(payload);
                 alert("✅ Custo/Manutenção registada!");
                 document.getElementById('form-manut').reset();
+                definirDataServicoPadrao();
                 await carregarDados();
             } catch (err) {
                 alert("❌ Erro ao salvar manutenção.");
@@ -1940,6 +2123,8 @@
             link.click();
             setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         }
+
+        definirDataServicoPadrao();
     </script>
 </body>
 </html>
