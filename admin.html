@@ -418,7 +418,7 @@
                             <div class="rounded-lg border border-slate-700 bg-slate-950/70 p-4 space-y-2">
                                 <label for="manut-pdf" class="block text-xs font-semibold uppercase text-slate-300">Preencher pelo PDF da manutenção</label>
                                 <input type="file" id="manut-pdf" accept="application/pdf,.pdf" onchange="importarManutencaoPdf(event)" class="block w-full text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-orange-600 file:px-3 file:py-2 file:font-semibold file:text-white hover:file:bg-orange-500">
-                                <p class="text-xs text-slate-500">O sistema tenta identificar os dados do documento. Confira os campos antes de salvar; o arquivo é lido no navegador.</p>
+                                <p class="text-xs text-slate-500">Quando o PDF traz tabelas, o sistema agrupa peças e serviços/mão de obra na descrição, com subtotais, e usa o total geral em Valor Total. Confira os campos antes de salvar; o arquivo é lido no navegador.</p>
                                 <p id="manut-pdf-status" class="text-sm text-slate-300" aria-live="polite"></p>
                             </div>
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -445,7 +445,7 @@
                             </div>
                             <div>
                                 <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Descrição</label>
-                                <input type="text" id="manut-desc" required placeholder="Ex: Troca de pastilhas de freio" class="w-full p-2.5 bg-slate-950 border border-slate-800 text-white rounded-lg focus:ring-2 focus:ring-orange-500">
+                                <textarea id="manut-desc" required rows="3" placeholder="Ex: Troca de pastilhas de freio" class="w-full p-2.5 bg-slate-950 border border-slate-800 text-white rounded-lg focus:ring-2 focus:ring-orange-500"></textarea>
                             </div>
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
@@ -1754,6 +1754,34 @@
                 .trim();
         }
 
+        function reconstruirLinhasPdf(itens) {
+            const linhas = [];
+            itens.forEach(item => {
+                const texto = String(item.str || '').trim();
+                if (!texto || !Array.isArray(item.transform)) return;
+                const x = Number(item.transform[4]);
+                const y = Number(item.transform[5]);
+                if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+                let linha = linhas.find(registro => Math.abs(registro.y - y) <= 2);
+                if (!linha) {
+                    linha = { y, itens: [] };
+                    linhas.push(linha);
+                }
+                linha.itens.push({ x, texto });
+            });
+
+            return linhas
+                .sort((a, b) => b.y - a.y)
+                .map(linha => linha.itens
+                    .sort((a, b) => a.x - b.x)
+                    .map(item => item.texto)
+                    .join(' ')
+                    .replace(/\s+/g, ' ')
+                    .trim())
+                .filter(Boolean)
+                .join('\n');
+        }
+
         async function extrairTextoPdf(file) {
             if (file.size > 20 * 1024 * 1024) throw new Error('O PDF ultrapassa o limite de 20 MB.');
             const pdfjs = await carregarPdfJs();
@@ -1765,7 +1793,9 @@
                 for (let numero = 1; numero <= documento.numPages; numero++) {
                     const pagina = await documento.getPage(numero);
                     const conteudo = await pagina.getTextContent();
-                    paginas.push(conteudo.items.map(item => `${item.str}${item.hasEOL ? '\n' : ' '}`).join(''));
+                    const textoPagina = reconstruirLinhasPdf(conteudo.items)
+                        || conteudo.items.map(item => `${item.str}${item.hasEOL ? '\n' : ' '}`).join('');
+                    paginas.push(textoPagina);
                     pagina.cleanup();
                 }
                 return paginas.join('\n');
@@ -1791,7 +1821,7 @@
         function extrairDataServicoPdf(texto) {
             const normalizado = normalizarTextoPdf(texto);
             const formatoData = '(\\d{1,2}[./-]\\d{1,2}[./-]\\d{2,4}|\\d{4}-\\d{1,2}-\\d{1,2})';
-            const dataServico = normalizado.match(new RegExp(`(?:data(?:\\s+e\\s+hora)?\\s+(?:(?:do|da|de)\\s+)?(?:servico|prestacao(?:\\s+(?:do|de)\\s+servico)?|atendimento|execucao|realizacao)|realizado\\s+em)\\s*[:\\-]?\\s*${formatoData}`, 'i'));
+            const dataServico = normalizado.match(new RegExp(`(?:data(?:\\s+e\\s+hora)?\\s+(?:(?:do|da|de)\\s+)?(?:servico|prestacao(?:\\s+(?:do|de)\\s+servico)?|atendimento|execucao|realizacao)|realizado\\s+em|dt\\.?\\s*(?:de\\s*)?entrada|data\\s+(?:de\\s+)?entrada)\\s*[:\\-]?\\s*${formatoData}`, 'i'));
             if (dataServico) return dataPdfParaInput(dataServico[1]);
 
             const datas = [...normalizado.matchAll(new RegExp(formatoData, 'g'))]
@@ -1822,6 +1852,34 @@
             return Number.isFinite(resultado) ? resultado : '';
         }
 
+        function formatarMoedaPdf(valor) {
+            return Number(valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        function extrairItensTabelaManutPdf(linhas) {
+            const itens = { pecas: [], servicos: [] };
+            let secao = '';
+            linhas.forEach(linhaOriginal => {
+                const linha = String(linhaOriginal || '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
+                const rotulo = normalizarTextoPdf(linha).toLowerCase();
+                if (/^produtos?\s*\/\s*pecas\b/.test(rotulo)) { secao = 'pecas'; return; }
+                if (/^servicos\b/.test(rotulo)) { secao = 'servicos'; return; }
+                if (/^forma de pagamento\b/.test(rotulo)) { secao = ''; return; }
+                if (!secao || /^sub\s*total\b/.test(rotulo) || !/^\d{1,5}\s+/.test(linha)) return;
+
+                const valores = [...linha.matchAll(/\d{1,3}(?:\.\d{3})*,\d{2}/g)];
+                if (valores.length < 3) return;
+                const indiceUnitario = valores.length >= 4 ? valores.length - 3 : valores.length - 2;
+                const prefixo = linha.slice(0, valores[indiceUnitario].index).trim();
+                const descricaoMatch = prefixo.match(/^\d{1,5}\s+(.+?)\s+\d+(?:,\d{1,2})?$/);
+                if (!descricaoMatch) return;
+                const valor = converterNumeroPdf(valores[valores.length - 1][0]);
+                if (valor === '') return;
+                itens[secao].push({ descricao: descricaoMatch[1].trim(), valor });
+            });
+            return itens;
+        }
+
         function interpretarManutencaoPdf(texto, nomeArquivo) {
             const textoCompleto = `${texto}\n${nomeArquivo || ''}`;
             const normalizado = normalizarTextoPdf(textoCompleto);
@@ -1831,7 +1889,18 @@
             const placasEncontradas = placasNoArquivo.filter(placa => placasDaFrota.has(placa));
             const placa = placasEncontradas.length === 1 ? placasEncontradas[0] : '';
 
-            const descricao = obterValorRotuladoPdf(linhas, /(?:descricao(?:\s+(?:do|dos|de)\s+)?(?:servicos?|item)?|discriminacao(?:\s+(?:dos|de)\s+)?servicos?|servicos\s+prestados|item\s+de\s+servico)/i);
+            const descricaoRotulada = obterValorRotuladoPdf(linhas, /(?:descricao(?:\s+(?:do|dos|de)\s+)?(?:servicos?|item)?|discriminacao(?:\s+(?:dos|de)\s+)?servicos?|servicos\s+prestados|item\s+de\s+servico)/i);
+            const itensTabela = extrairItensTabelaManutPdf(linhas);
+            const blocosDescricao = [];
+            if (itensTabela.pecas.length) {
+                const subtotalPecas = itensTabela.pecas.reduce((soma, item) => soma + Number(item.valor || 0), 0);
+                blocosDescricao.push('Peças (R$ ' + formatarMoedaPdf(subtotalPecas) + '): ' + itensTabela.pecas.map(item => item.descricao).join(', '));
+            }
+            if (itensTabela.servicos.length) {
+                const subtotalServicos = itensTabela.servicos.reduce((soma, item) => soma + Number(item.valor || 0), 0);
+                blocosDescricao.push('Serviços/mão de obra (R$ ' + formatarMoedaPdf(subtotalServicos) + '): ' + itensTabela.servicos.map(item => item.descricao).join(', '));
+            }
+            const descricao = blocosDescricao.length ? blocosDescricao.join(' | ') : descricaoRotulada;
             const oficina = obterValorRotuladoPdf(linhas, /(?:prestador(?:\s+de\s+servicos)?|razao\s+social|fornecedor|oficina|emitente)/i);
             const kmMatch = normalizado.match(/(?:\bkm\b|quilometragem|odometro)\s*(?:atual|entrada|saida|do veiculo)?\s*[:\-]?\s*([\d.]{4,8})\s*(?:km)?/i);
             const valorMatch = normalizado.match(/(?:valor\s+(?:total(?:\s+(?:da nota|do servico|dos servicos|a pagar))?|a pagar)|total\s+(?:a pagar|geral|da nota|do documento))[\s\S]{0,35}?(?:r\$\s*)?([\d.]+,\d{2}|\d+(?:,\d{2})?|\d+\.\d{2})/i)
@@ -1849,7 +1918,9 @@
                 tipo,
                 descricao,
                 km: kmMatch ? Number(kmMatch[1].replace(/\./g, '')) : '',
-                valor: valorMatch ? converterNumeroPdf(valorMatch[1]) : '',
+                valor: valorMatch
+                    ? converterNumeroPdf(valorMatch[1])
+                    : [...itensTabela.pecas, ...itensTabela.servicos].reduce((soma, item) => soma + Number(item.valor || 0), 0) || '',
                 oficina
             };
         }
