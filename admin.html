@@ -429,9 +429,10 @@
                                     </select>
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Tipo de Custo</label>
+                                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Categoria do Registro</label>
                                     <select id="manut-tipo" class="w-full p-2.5 bg-slate-950 border border-slate-800 text-white rounded-lg focus:ring-2 focus:ring-orange-500">
                                         <option value="Abastecimento">Abastecimento</option>
+                                        <option value="Troca de Óleo">Troca de Óleo</option>
                                         <option value="Manutenção Preventiva">Manutenção Preventiva</option>
                                         <option value="Manutenção Corretiva">Manutenção Corretiva</option>
                                         <option value="Freios / Suspensão">Freios / Suspensão</option>
@@ -599,7 +600,7 @@
                 <div class="flex justify-between items-center">
                     <h3 class="text-xl font-bold text-white">Relatórios Gerenciais</h3>
                     <button onclick="exportToCSV()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-500 transition text-sm font-bold">
-                        <i class="fa-solid fa-file-csv mr-2"></i> Exportar Dados (CSV)
+                        <i class="fa-solid fa-file-csv mr-2"></i> Exportar Checklists (CSV)
                     </button>
                 </div>
 
@@ -616,6 +617,49 @@
                         <div class="h-64 flex justify-center">
                             <canvas id="chartStatusReport"></canvas>
                         </div>
+                    </div>
+                </div>
+
+                <div class="bg-slate-900 p-6 rounded-xl border border-slate-800 space-y-4">
+                    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                        <div>
+                            <h4 class="font-bold text-white">Manutenções e pneus por categoria</h4>
+                            <p class="text-xs text-slate-400 mt-1">Trocas de óleo, serviços e trocas de pneus ficam em categorias próprias.</p>
+                        </div>
+                        <button onclick="exportarRelatorioManutencoesCSV()" class="px-3.5 py-2 bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold rounded-lg transition">
+                            <i class="fa-solid fa-file-csv mr-1.5"></i> Exportar relatório filtrado (CSV)
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950 p-3 rounded-lg border border-slate-800">
+                        <div>
+                            <label for="relatorio-manut-tipo" class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Categoria</label>
+                            <select id="relatorio-manut-tipo" onchange="renderRelatorioManutencoes()" class="w-full p-2 bg-slate-900 border border-slate-800 text-white text-xs rounded focus:ring-1 focus:ring-orange-500 focus:outline-none">
+                                <option value="">Todas as categorias</option>
+                                <option value="Troca de Óleo">Troca de Óleo</option>
+                                <option value="Troca de Pneus">Troca de Pneus</option>
+                                <option value="Abastecimento">Abastecimento</option>
+                                <option value="Manutenção Preventiva">Manutenção Preventiva</option>
+                                <option value="Manutenção Corretiva">Manutenção Corretiva</option>
+                                <option value="Freios / Suspensão">Freios / Suspensão</option>
+                                <option value="Outros">Outros</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="relatorio-manut-busca" class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Placa, descrição ou oficina</label>
+                            <input type="search" id="relatorio-manut-busca" oninput="renderRelatorioManutencoes()" placeholder="Digite para filtrar..." class="w-full p-2 bg-slate-900 border border-slate-800 text-white text-xs rounded focus:ring-1 focus:ring-orange-500 focus:outline-none">
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap justify-between gap-3 text-xs text-slate-400 bg-slate-950/50 p-2.5 rounded-lg border border-slate-800/80">
+                        <span>Registros: <strong id="relatorio-manut-total-registros" class="text-orange-400">0</strong></span>
+                        <span>Valor total: <strong id="relatorio-manut-valor-total" class="text-emerald-400">R$ 0,00</strong></span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead class="bg-slate-950 text-slate-400 uppercase border-b border-slate-800">
+                                <tr><th class="p-3">Data</th><th class="p-3">Placa</th><th class="p-3">Categoria</th><th class="p-3">Descrição</th><th class="p-3">KM</th><th class="p-3">Oficina / Posto</th><th class="p-3">Valor</th></tr>
+                            </thead>
+                            <tbody id="relatorio-manut-table-body" class="divide-y divide-slate-800 text-slate-200"></tbody>
+                        </table>
                     </div>
                 </div>
             </section>
@@ -1928,7 +1972,8 @@
             let tipo = 'Outros';
             if (/abastecimento|gasolina|etanol|diesel|combustivel/i.test(normalizado)) tipo = 'Abastecimento';
             else if (/freio|suspensao|pastilha|amortecedor/i.test(normalizado)) tipo = 'Freios / Suspensão';
-            else if (/revisao|troca de oleo|oleo do motor|filtro|alinhamento|balanceamento/i.test(normalizado)) tipo = 'Manutenção Preventiva';
+            else if (/troca\s*(?:de\s*)?oleo|oleo\s+do\s+motor/i.test(normalizado)) tipo = 'Troca de Óleo';
+            else if (/revisao|filtro|alinhamento|balanceamento/i.test(normalizado)) tipo = 'Manutenção Preventiva';
             else if (descricao) tipo = 'Manutenção Corretiva';
 
             return {
@@ -1951,6 +1996,7 @@
             const status = document.getElementById('manut-pdf-status');
             if (!file) return;
             const placaSelecionadaAntes = document.getElementById('manut-placa-select').value;
+            const tipoSelecionadoAntes = document.getElementById('manut-tipo').value;
             document.getElementById('manut-placa-select').value = '';
             ['manut-data-servico', 'manut-desc', 'manut-km', 'manut-valor', 'manut-oficina', 'manut-km-proxima'].forEach(id => { document.getElementById(id).value = ''; });
             document.getElementById('manut-tipo').value = 'Outros';
@@ -1961,6 +2007,7 @@
                 const texto = await extrairTextoPdf(file);
                 if (!normalizarTextoPdf(texto)) throw new Error('Não encontrei texto legível. Se o PDF for uma imagem digitalizada, preencha os dados manualmente.');
                 const dados = interpretarManutencaoPdf(texto, file.name);
+                if (tipoSelecionadoAntes === 'Troca de Óleo') dados.tipo = 'Troca de Óleo';
                 const campos = {
                     'manut-data-servico': dados.dataServico,
                     'manut-desc': dados.descricao,
@@ -2028,7 +2075,7 @@
             switchTab('pneus_custos');
             const select = document.getElementById('manut-placa-select');
             if ([...select.options].some(option => option.value === placa)) select.value = placa;
-            document.getElementById('manut-tipo').value = 'Manutenção Preventiva';
+            document.getElementById('manut-tipo').value = 'Troca de Óleo';
             const status = document.getElementById('manut-pdf-status');
             status.innerText = `Selecione o PDF da troca de óleo do veículo ${placa}.`;
             status.className = 'text-sm text-slate-300';
@@ -2182,7 +2229,76 @@
             return `<span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">${escapeHtml(value)}</span>`;
         }
 
+        function obterManutencoesFiltradasRelatorio() {
+            const tipoSelecionado = document.getElementById('relatorio-manut-tipo')?.value || '';
+            const busca = normalizarTextoPdf(document.getElementById('relatorio-manut-busca')?.value || '');
+            const registrosManutencao = manutencaoList.map(m => ({...m, categoria: tipoManutencaoRelatorio(m)}));
+            const registrosPneus = pneus.map(p => ({
+                data: p.data,
+                placa: p.placa,
+                categoria: 'Troca de Pneus',
+                descricao: [p.marcaPneu, p.posicao].filter(Boolean).join(' - '),
+                km: p.kmTroca,
+                valor: p.valor,
+                oficina: p.oficina
+            }));
+            return [...registrosManutencao, ...registrosPneus].filter(m => {
+                const texto = normalizarTextoPdf([m.data, m.placa, m.categoria, m.descricao, m.km, m.oficina].join(' '));
+                return (!tipoSelecionado || m.categoria === tipoSelecionado) && (!busca || texto.includes(busca));
+            });
+        }
+
+        function tipoManutencaoRelatorio(registro) {
+            if (registro.categoria) return registro.categoria;
+            const tipoOriginal = String(registro.tipo || '').trim();
+            const texto = normalizarTextoPdf(`${tipoOriginal} ${registro.descricao || ''}`);
+            if (/troca\s*(?:de\s*)?oleo|\boleo\b/.test(texto)) return 'Troca de Óleo';
+            return tipoOriginal || 'Outros';
+        }
+
+        function renderRelatorioManutencoes() {
+            const body = document.getElementById('relatorio-manut-table-body');
+            if (!body) return;
+            const registros = obterManutencoesFiltradasRelatorio();
+            const total = registros.reduce((soma, m) => soma + (Number(m.valor) || 0), 0);
+            document.getElementById('relatorio-manut-total-registros').innerText = registros.length.toLocaleString('pt-BR');
+            document.getElementById('relatorio-manut-valor-total').innerText = total.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+            body.innerHTML = registros.length ? registros.map(m => `
+                <tr>
+                    <td class="p-3 whitespace-nowrap">${escapeHtml(m.data || '—')}</td>
+                    <td class="p-3 font-bold text-orange-400 whitespace-nowrap">${escapeHtml(m.placa || '—')}</td>
+                    <td class="p-3">${escapeHtml(tipoManutencaoRelatorio(m))}</td>
+                    <td class="p-3">${escapeHtml(m.descricao || '—')}</td>
+                    <td class="p-3 whitespace-nowrap">${Number(m.km) ? `${Number(m.km).toLocaleString('pt-BR')} km` : '—'}</td>
+                    <td class="p-3">${escapeHtml(m.oficina || '—')}</td>
+                    <td class="p-3 whitespace-nowrap">${(Number(m.valor) || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})}</td>
+                </tr>
+            `).join('') : '<tr><td colspan="7" class="p-5 text-center text-slate-500">Nenhum registro encontrado com esses filtros.</td></tr>';
+        }
+
+        function exportarRelatorioManutencoesCSV() {
+            const registros = obterManutencoesFiltradasRelatorio();
+            if (!registros.length) {
+                alert('Não há registros para exportar com esses filtros.');
+                return;
+            }
+            const csvCell = value => {
+                let texto = String(value ?? '');
+                if (/^[\s]*[=+@\-]/.test(texto)) texto = "'" + texto;
+                return `"${texto.replace(/"/g, '""')}"`;
+            };
+            const linhas = [['Data', 'Placa', 'Categoria', 'Descrição', 'KM', 'Oficina / Posto', 'Valor (R$)']];
+            registros.forEach(m => linhas.push([m.data, m.placa, tipoManutencaoRelatorio(m), m.descricao, m.km, m.oficina, m.valor]));
+            const csv = '\uFEFF' + linhas.map(linha => linha.map(csvCell).join(';')).join('\r\n');
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8;'}));
+            link.download = `relatorio_manutencoes_pneus_${new Date().toISOString().slice(0,10)}.csv`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        }
+
         function renderReports() {
+            renderRelatorioManutencoes();
             const brandCounts = {};
             vehicles.forEach(v => {
                 if (v.marca) brandCounts[v.marca] = (brandCounts[v.marca] || 0) + 1;
